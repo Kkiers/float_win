@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 
 import '../models/capture_item.dart';
 import '../theme/app_theme.dart';
+import 'capture_markdown.dart';
+import 'capture_tags.dart';
 
 /// 卡片类型：由 sourceHint 派生，决定卡片的配色与角标。
 enum CaptureType { text, voice, clipboard, insight }
@@ -73,6 +75,7 @@ class CaptureCard extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.selected = false,
+    this.onFavoritePressed,
   });
 
   final CaptureItem item;
@@ -80,6 +83,7 @@ class CaptureCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final bool selected;
+  final VoidCallback? onFavoritePressed;
 
   @override
   Widget build(BuildContext context) {
@@ -108,69 +112,103 @@ class CaptureCard extends StatelessWidget {
           child: Stack(
             children: [
               Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (type != CaptureType.text) ...[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(style.icon, size: 13, color: style.accent),
-                    const SizedBox(width: 5),
-                    Text(
-                      style.label,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: style.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-              ],
-              Text(
-                item.content,
-                maxLines: maxLines,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  height: 1.4,
-                  color: AppTheme.cycleTextNavy,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Spacer(),
-                  Text(
-                    relativeTime(item.capturedAt),
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.black.withValues(alpha: 0.4),
+                  Row(
+                    children: [
+                      if (type != CaptureType.text)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: style.accent.withValues(alpha: 0.09),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(style.icon, size: 12, color: style.accent),
+                              const SizedBox(width: 4),
+                              Text(
+                                style.label,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: style.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const Spacer(),
+                      if (onFavoritePressed != null)
+                        SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: IconButton(
+                            visualDensity: VisualDensity.compact,
+                            tooltip: item.isFavorite ? '取消收藏' : '收藏',
+                            onPressed: onFavoritePressed,
+                            icon: Icon(
+                              item.isFavorite
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 20,
+                              color: item.isFavorite
+                                  ? const Color(0xFFE85D75)
+                                  : Colors.black.withValues(alpha: 0.32),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  CaptureMarkdownPreview(
+                    item.content,
+                    maxLines: maxLines,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      color: AppTheme.cycleTextNavy,
                     ),
+                  ),
+                  if (item.tags.isNotEmpty) ...[
+                    const SizedBox(height: 9),
+                    CaptureTagBadges(tags: item.tags),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Spacer(),
+                      Text(
+                        relativeTime(item.capturedAt),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.black.withValues(alpha: 0.4),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
+              if (selected)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppTheme.cycleAccent,
+                    ),
+                    child:
+                        const Icon(Icons.check, size: 14, color: Colors.white),
+                  ),
+                ),
             ],
           ),
-          if (selected)
-            Positioned(
-              top: 6,
-              right: 6,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppTheme.cycleAccent,
-                ),
-                child: const Icon(Icons.check, size: 14, color: Colors.white),
-              ),
-            ),
-        ],
-      ),
-      ),
+        ),
       ),
     );
   }

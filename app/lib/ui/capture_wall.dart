@@ -5,19 +5,26 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../models/capture_item.dart';
+import '../models/capture_tag.dart';
 import '../services/ai_settings.dart';
-import '../services/bridge.dart';
 import '../services/capture_storage.dart';
+import '../services/capture_filter.dart';
 import '../services/chat_storage.dart';
+import '../services/sync_service.dart';
+import '../services/tagging_service.dart';
 import '../theme/app_theme.dart';
 import 'ai_chat_page.dart';
 import 'capture_card.dart';
 import 'capture_detail_page.dart';
+import 'capture_markdown.dart';
 import 'capture_search_page.dart';
+import 'capture_tags.dart';
+import 'favorite_dialogs.dart';
+import 'favorite_star_page.dart';
 import 'model_picker_sheet.dart';
 
-/// 首页视图：瀑布流 / 日历。
-enum _WallView { flow, calendar }
+/// 首页视图：瀑布流 / 收藏 / 日历。
+enum _WallView { flow, favorites, calendar }
 
 /// 新版首页「墙」：搜索框独立一行 + 分段控件（瀑布流/日历）+ 顶部「今日遇见」卡片。
 class CaptureWallPage extends StatefulWidget {
@@ -39,8 +46,11 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   CaptureItem? _meetShown;
   bool _meetRandomized = false;
   final Random _random = Random();
-  Timer? _versionTimer;
-  int _lastVersion = -1;
+  List<CaptureTag> _allTags = const [];
+  final Set<int> _filterTagIds = {};
+  bool _filterUnclassified = false;
+
+  bool get _hasFilter => _filterTagIds.isNotEmpty || _filterUnclassified;
 
   @override
   void initState() {
@@ -48,40 +58,46 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
     final now = DateTime.now();
     _calMonth = DateTime(now.year, now.month);
     _selectedDay = DateTime(now.year, now.month, now.day);
+    SyncService.instance.dataVersion.addListener(_onSyncedDataChanged);
     _load();
     _loadCadence();
-    // The floating orb is a separate window. Poll the host's data version so
-    // captures saved from the orb show up here without a manual refresh.
-    _versionTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      _checkVersion();
-    });
   }
 
   @override
   void dispose() {
-    _versionTimer?.cancel();
+    SyncService.instance.dataVersion.removeListener(_onSyncedDataChanged);
     super.dispose();
   }
 
-  Future<void> _checkVersion() async {
-    try {
-      final v = await Bridge.call('dataVersion');
-      if (v is num && v.toInt() != _lastVersion) {
-        _lastVersion = v.toInt();
-        await _load();
-      }
-    } catch (_) {}
+  void _onSyncedDataChanged() {
+    _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool classify = true}) async {
     final items = await CaptureStorage.instance.getAll();
+    final tags = await CaptureStorage.instance.getAllTags();
     if (mounted) {
       setState(() {
         _items = items;
+        _allTags = tags;
         _loading = false;
-        if (!_meetRandomized) _meetShown = _deterministicMeet(items);
+        if (!_meetRandomized) {
+          _meetShown = _deterministicMeet(items);
+        } else if (_meetShown case final current?) {
+          final matches = items.where((e) => e.id == current.id);
+          _meetShown =
+              matches.isEmpty ? _deterministicMeet(items) : matches.first;
+        }
       });
     }
+    if (classify) unawaited(_classifyPending());
+  }
+
+  Future<void> _classifyPending() async {
+    final pending = await CaptureStorage.instance.countPendingTagging();
+    if (pending == 0) return;
+    await TaggingService.instance.tagPending();
+    if (mounted) await _load(classify: false);
   }
 
   Future<void> _loadCadence() async {
@@ -103,6 +119,103 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   void _openDetail(CaptureItem item) {
     final index = _items.indexOf(item);
     _openDetailAt(index < 0 ? 0 : index);
+  }
+
+  Future<void> _openFromFavorites(CaptureItem item) async {
+    final index = _items.indexWhere((e) => e.id == item.id);
+    await _openDetailAt(index < 0 ? 0 : index);
+  }
+
+  Future<void> _toggleFavorite(CaptureItem item) async {
+    final id = item.id;
+    if (id == null) return;
+    if (item.isFavorite) {
+      final links = await CaptureStorage.instance.getFavoriteLinksFor(id);
+      if (!mounted) return;
+      if (links.isNotEmpty) {
+        final ok = await confirmFavoriteRemoval(
+          context: context,
+          item: item,
+          links: links,
+          allItems: _items,
+        );
+        if (!ok) return;
+      }
+      await CaptureStorage.instance.setFavorite(id, favorite: false);
+    } else {
+      final note = await _askFavoriteNote();
+      if (!mounted) return;
+      await CaptureStorage.instance.setFavorite(id, favorite: true, note: note);
+    }
+    await _load(classify: false);
+  }
+
+  Future<String?> _askFavoriteNote() async {
+    var note = '';
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 18, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '珍藏这条灵感',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.cycleTextNavy),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              '可以留一句它为什么触动你，也可以跳过。',
+              style: TextStyle(fontSize: 12, color: Color(0xFF8A857D)),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              autofocus: true,
+              minLines: 1,
+              maxLines: 3,
+              onChanged: (value) => note = value,
+              decoration: InputDecoration(
+                hintText: '它改变了我的哪个想法？',
+                filled: true,
+                fillColor: const Color(0xFFF6F6F3),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(''),
+                    child: const Text('跳过'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.cycleAccent),
+                    onPressed: () => Navigator.of(ctx).pop(note.trim()),
+                    child: const Text('收藏'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    return result;
   }
 
   void _openSearch() {
@@ -138,7 +251,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   }
 
   void _selectAll() {
-    final allSelected = _selectedIds.length == _items.length && _items.isNotEmpty;
+    final allSelected =
+        _selectedIds.length == _items.length && _items.isNotEmpty;
     setState(() {
       if (allSelected) {
         _selectedIds.clear();
@@ -165,7 +279,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE5484D)),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFE5484D)),
             child: const Text('删除'),
           ),
         ],
@@ -181,7 +296,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   }
 
   Future<void> _askAiSelected() async {
-    final selected = _items.where((it) => _selectedIds.contains(it.id)).toList();
+    final selected =
+        _items.where((it) => _selectedIds.contains(it.id)).toList();
     if (selected.isEmpty) return;
     final contextText = selected
         .asMap()
@@ -195,9 +311,10 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
       MaterialPageRoute(
         builder: (_) => AiChatPage(
           persona: persona,
-          contextLabel: '选中的想法',
+          contextLabel: '${selected.length} 条选中的灵感',
           initialContext: contextText,
           captureId: null,
+          captureIds: selected.map((e) => e.id).whereType<int>().toList(),
         ),
       ),
     );
@@ -215,6 +332,12 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
     } else {
       content = switch (_view) {
         _WallView.flow => _wall(theme),
+        _WallView.favorites => FavoriteStarPage(
+            items: _items,
+            tags: _allTags,
+            onOpenCapture: _openFromFavorites,
+            onToggleFavorite: _toggleFavorite,
+          ),
         _WallView.calendar => _calendar(theme),
       };
     }
@@ -250,7 +373,7 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
 
   Widget _segmentedControl(ThemeData theme) {
     return Container(
-      height: 36,
+      height: 48,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.05),
@@ -259,13 +382,17 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
       child: Row(
         children: [
           _segment(theme, _WallView.flow, '瀑布流', Icons.grid_view_rounded),
-          _segment(theme, _WallView.calendar, '日历', Icons.calendar_view_month_outlined),
+          _segment(
+              theme, _WallView.favorites, '收藏', Icons.favorite_border_rounded),
+          _segment(theme, _WallView.calendar, '日历',
+              Icons.calendar_view_month_outlined),
         ],
       ),
     );
   }
 
-  Widget _segment(ThemeData theme, _WallView view, String label, IconData icon) {
+  Widget _segment(
+      ThemeData theme, _WallView view, String label, IconData icon) {
     final active = _view == view;
     return Expanded(
       child: GestureDetector(
@@ -275,7 +402,9 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
           _selectedIds.clear();
         }),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
           decoration: BoxDecoration(
             color: active ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
@@ -295,7 +424,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
               Icon(
                 icon,
                 size: 16,
-                color: active ? AppTheme.cycleAccent : theme.colorScheme.outline,
+                color:
+                    active ? AppTheme.cycleAccent : theme.colorScheme.outline,
               ),
               const SizedBox(width: 5),
               Text(
@@ -303,7 +433,9 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? AppTheme.cycleTextNavy : theme.colorScheme.outline,
+                  color: active
+                      ? AppTheme.cycleTextNavy
+                      : theme.colorScheme.outline,
                 ),
               ),
             ],
@@ -318,7 +450,7 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
       onTap: _openSearch,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        height: 40,
+        height: 48,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: Colors.white,
@@ -334,7 +466,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                 '搜想法、语音、剪贴板…',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: theme.colorScheme.outline),
+                style:
+                    TextStyle(fontSize: 13, color: theme.colorScheme.outline),
               ),
             ),
           ],
@@ -346,34 +479,318 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   // ── 瀑布流 ──────────────────────────────────────────────
 
   Widget _wall(ThemeData theme) {
-    final groups = _groupByDay();
+    final visible = _filteredItems();
+    final tagGroups = _filterTagIds.isEmpty && !_filterUnclassified
+        ? const <CaptureTagGroup>[]
+        : _groupByTag(visible);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
         _meetCard(theme),
-        for (final g in groups) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 16, bottom: 10),
-            child: Text(
-              g.label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Colors.black.withValues(alpha: 0.45),
+        _filterEntry(theme, visible.length),
+        if (visible.isEmpty)
+          _filterEmpty(theme)
+        else if (tagGroups.isNotEmpty)
+          for (final group in tagGroups) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 18, bottom: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: group.tag == null
+                          ? const Color(0xFFAAA59D)
+                          : tagColor(group.tag!),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    group.tag?.name ?? '未分类',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.cycleTextNavy,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${group.items.length}',
+                    style:
+                        const TextStyle(fontSize: 12, color: Color(0xFF8A857D)),
+                  ),
+                ],
               ),
             ),
-          ),
-          _masonryRow(g.items),
-        ],
+            _masonryRow(group.items),
+          ]
+        else
+          for (final g in _groupByDay(visible)) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 16, bottom: 10),
+              child: Text(
+                g.label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black.withValues(alpha: 0.45),
+                ),
+              ),
+            ),
+            _masonryRow(g.items),
+          ],
       ],
     );
   }
 
-  List<_DayGroup> _groupByDay() {
+  List<CaptureItem> _filteredItems() {
+    return CaptureFilter.filter(
+      _items,
+      tagIds: _filterTagIds,
+      includeUnclassified: _filterUnclassified,
+    );
+  }
+
+  Widget _filterEntry(ThemeData theme, int count) {
+    final activeLabel = _filterTagIds.isEmpty && !_filterUnclassified
+        ? '按条件筛选'
+        : '已筛选 ${_filterTagIds.length + (_filterUnclassified ? 1 : 0)} 项 · $count 条';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _openFilterSheet,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: _hasFilter
+                      ? AppTheme.cycleAccent.withValues(alpha: 0.08)
+                      : Colors.white.withValues(alpha: 0.62),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _hasFilter
+                        ? AppTheme.cycleAccent.withValues(alpha: 0.25)
+                        : const Color(0xFFE8E5DF),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 18,
+                      color: _hasFilter
+                          ? AppTheme.cycleAccent
+                          : const Color(0xFF8A857D),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      activeLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            _hasFilter ? FontWeight.w700 : FontWeight.w500,
+                        color: _hasFilter
+                            ? AppTheme.cycleAccent
+                            : const Color(0xFF77736D),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_hasFilter) ...[
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: '清除筛选',
+              onPressed: () => setState(() {
+                _filterTagIds.clear();
+                _filterUnclassified = false;
+              }),
+              icon: const Icon(Icons.close_rounded, size: 19),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openFilterSheet() async {
+    final pending = Set<int>.of(_filterTagIds);
+    var pendingUnclassified = _filterUnclassified;
+
+    int matchedCount() {
+      return _items.where((item) {
+        if (item.tags.isEmpty && pendingUnclassified) return true;
+        return item.tags
+            .any((tag) => tag.id != null && pending.contains(tag.id));
+      }).length;
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFFDFBF9),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 34,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD4D0C9),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '按条件筛选',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.cycleTextNavy,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setSheetState(() {
+                        pending.clear();
+                        pendingUnclassified = false;
+                      }),
+                      child: const Text('清除'),
+                    ),
+                  ],
+                ),
+                const Text(
+                  '默认按日期倒序。多选标签时，命中任一即可；每条灵感只出现一次。',
+                  style: TextStyle(
+                      fontSize: 12, height: 1.5, color: Color(0xFF8A857D)),
+                ),
+                const SizedBox(height: 16),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final tag in _allTags)
+                          CaptureTagChip(
+                            tag: tag,
+                            selected:
+                                tag.id != null && pending.contains(tag.id),
+                            onTap: () => setSheetState(() {
+                              if (tag.id == null) {
+                                return;
+                              }
+                              if (!pending.remove(tag.id!)) {
+                                pending.add(tag.id!);
+                              }
+                            }),
+                          ),
+                        FilterChip(
+                          label: const Text('未分类'),
+                          selected: pendingUnclassified,
+                          showCheckmark: true,
+                          onSelected: (value) =>
+                              setSheetState(() => pendingUnclassified = value),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.cycleAccent),
+                    onPressed: () {
+                      setState(() {
+                        _filterTagIds
+                          ..clear()
+                          ..addAll(pending);
+                        _filterUnclassified = pendingUnclassified;
+                      });
+                      Navigator.of(ctx).pop();
+                    },
+                    child: Text(
+                      pending.isEmpty && !pendingUnclassified
+                          ? '显示全部灵感'
+                          : '查看 ${matchedCount()} 条灵感',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _filterEmpty(ThemeData theme) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 48, 12, 32),
+      child: Column(
+        children: [
+          Icon(Icons.filter_alt_off_outlined,
+              size: 44, color: theme.colorScheme.outline),
+          const SizedBox(height: 12),
+          const Text(
+            '这个条件下还没有灵感',
+            style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.cycleTextNavy),
+          ),
+          const SizedBox(height: 6),
+          TextButton(
+            onPressed: () => setState(() {
+              _filterTagIds.clear();
+              _filterUnclassified = false;
+            }),
+            child: const Text('清除筛选'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<CaptureTagGroup> _groupByTag(List<CaptureItem> items) {
+    return CaptureFilter.groupByTag(
+      items,
+      allTags: _allTags,
+      tagIds: _filterTagIds,
+      includeUnclassified: _filterUnclassified,
+    );
+  }
+
+  List<_DayGroup> _groupByDay(List<CaptureItem> items) {
     final result = <_DayGroup>[];
     final now = DateTime.now();
-    for (final it in _items) {
-      final d = DateTime(it.capturedAt.year, it.capturedAt.month, it.capturedAt.day);
+    for (final it in items) {
+      final d =
+          DateTime(it.capturedAt.year, it.capturedAt.month, it.capturedAt.day);
       final label = _dayLabel(d, now);
       if (result.isNotEmpty && result.last.label == label) {
         result.last.items.add(it);
@@ -434,6 +851,7 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
       selected: _selectedIds.contains(it.id),
       onTap: () => _selectionMode ? _toggleSelect(it) : _openDetail(it),
       onLongPress: () => _enterSelection(it),
+      onFavoritePressed: () => _toggleFavorite(it),
     );
   }
 
@@ -441,7 +859,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
     final type = captureTypeOf(item);
     final badge = type == CaptureType.text ? 0.0 : 24.0;
     final lines = (item.content.length / 13).ceil().clamp(1, 3);
-    return badge + lines * 20.0 + 44.0;
+    final tags = item.tags.isEmpty ? 0.0 : 32.0;
+    return badge + lines * 20.0 + tags + 44.0;
   }
 
   // ── 日历热力图 ──────────────────────────────────────────
@@ -455,7 +874,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
 
     final selectedKey = DateFormat('yyyy-MM-dd').format(_selectedDay);
     final dayItems = _items
-        .where((it) => DateFormat('yyyy-MM-dd').format(it.capturedAt) == selectedKey)
+        .where((it) =>
+            DateFormat('yyyy-MM-dd').format(it.capturedAt) == selectedKey)
         .toList();
 
     return Column(
@@ -465,8 +885,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
           child: Row(
             children: [
               IconButton(
-                onPressed: () => setState(
-                    () => _calMonth = DateTime(_calMonth.year, _calMonth.month - 1)),
+                onPressed: () => setState(() =>
+                    _calMonth = DateTime(_calMonth.year, _calMonth.month - 1)),
                 icon: const Icon(Icons.chevron_left),
               ),
               Expanded(
@@ -481,8 +901,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                 ),
               ),
               IconButton(
-                onPressed: () => setState(
-                    () => _calMonth = DateTime(_calMonth.year, _calMonth.month + 1)),
+                onPressed: () => setState(() =>
+                    _calMonth = DateTime(_calMonth.year, _calMonth.month + 1)),
                 icon: const Icon(Icons.chevron_right),
               ),
             ],
@@ -541,12 +961,13 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.wb_sunny_outlined, size: 44, color: theme.colorScheme.outline),
+            Icon(Icons.wb_sunny_outlined,
+                size: 44, color: theme.colorScheme.outline),
             const SizedBox(height: 12),
             Text(
               '这一天还没有捕获',
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(color: AppTheme.cycleTextNavy, fontWeight: FontWeight.w700),
+              style: theme.textTheme.titleSmall?.copyWith(
+                  color: AppTheme.cycleTextNavy, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -554,14 +975,16 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
     );
   }
 
-  Set<String> _captureDays() =>
-      _items.map((it) => DateFormat('yyyy-MM-dd').format(it.capturedAt)).toSet();
+  Set<String> _captureDays() => _items
+      .map((it) => DateFormat('yyyy-MM-dd').format(it.capturedAt))
+      .toSet();
 
   Widget _calendarCell(DateTime day, Set<String> days, DateTime today) {
     final key = DateFormat('yyyy-MM-dd').format(day);
     final has = days.contains(key);
-    final isToday =
-        day.year == today.year && day.month == today.month && day.day == today.day;
+    final isToday = day.year == today.year &&
+        day.month == today.month &&
+        day.day == today.day;
     final isSelected = day.year == _selectedDay.year &&
         day.month == _selectedDay.month &&
         day.day == _selectedDay.day;
@@ -596,7 +1019,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                     : isToday
                         ? AppTheme.cycleAccent
                         : AppTheme.cycleTextNavy,
-                fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w400,
+                fontWeight:
+                    isSelected || isToday ? FontWeight.w700 : FontWeight.w400,
               ),
             ),
           ),
@@ -617,14 +1041,16 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   // ── 多选操作条 ──────────────────────────────────────────
 
   Widget _selectionBar(ThemeData theme) {
-    final allSelected = _selectedIds.length == _items.length && _items.isNotEmpty;
+    final allSelected =
+        _selectedIds.length == _items.length && _items.isNotEmpty;
     return SafeArea(
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 6, 8, 8),
         decoration: BoxDecoration(
           color: Colors.white,
-          border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
+          border:
+              Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
         ),
         child: Row(
           children: [
@@ -634,14 +1060,17 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
               child: Row(
                 children: [
                   Icon(
-                    allSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+                    allSelected
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
                     size: 20,
                     color: AppTheme.cycleAccent,
                   ),
                   const SizedBox(width: 6),
                   Text(
                     allSelected ? '取消全选' : '全选',
-                    style: const TextStyle(fontSize: 14, color: AppTheme.cycleTextNavy),
+                    style: const TextStyle(
+                        fontSize: 14, color: AppTheme.cycleTextNavy),
                   ),
                 ],
               ),
@@ -656,13 +1085,15 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
               onPressed: _askAiSelected,
               icon: const Icon(Icons.auto_awesome, size: 18),
               label: const Text('问 AI'),
-              style: TextButton.styleFrom(foregroundColor: AppTheme.cycleAccent),
+              style:
+                  TextButton.styleFrom(foregroundColor: AppTheme.cycleAccent),
             ),
             TextButton.icon(
               onPressed: _deleteSelected,
               icon: const Icon(Icons.delete_outline, size: 18),
               label: const Text('删除'),
-              style: TextButton.styleFrom(foregroundColor: const Color(0xFFE5484D)),
+              style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFE5484D)),
             ),
             IconButton(
               icon: const Icon(Icons.close),
@@ -680,8 +1111,9 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
   CaptureItem? _deterministicMeet(List<CaptureItem> items) {
     if (items.isEmpty) return null;
     final now = DateTime.now();
-    final daySeed =
-        DateTime(now.year, now.month, now.day).difference(DateTime(1970, 1, 1)).inDays;
+    final daySeed = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(1970, 1, 1))
+        .inDays;
     final seed = _meetCadence == 'weekly' ? (daySeed ~/ 7) : daySeed;
     return items[seed % items.length];
   }
@@ -748,7 +1180,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.auto_awesome, size: 16, color: AppTheme.cycleAccent),
+                    const Icon(Icons.auto_awesome,
+                        size: 16, color: AppTheme.cycleAccent),
                     const SizedBox(width: 6),
                     const Text(
                       '今日遇见',
@@ -763,11 +1196,13 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                       onTap: _toggleCadence,
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.7),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: style.accent.withValues(alpha: 0.35)),
+                          border: Border.all(
+                              color: style.accent.withValues(alpha: 0.35)),
                         ),
                         child: Row(
                           children: [
@@ -779,7 +1214,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            Icon(Icons.arrow_drop_down, size: 14, color: style.accent),
+                            Icon(Icons.arrow_drop_down,
+                                size: 14, color: style.accent),
                           ],
                         ),
                       ),
@@ -789,11 +1225,13 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                       onTap: _shuffleMeet,
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.7),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: style.accent.withValues(alpha: 0.35)),
+                          border: Border.all(
+                              color: style.accent.withValues(alpha: 0.35)),
                         ),
                         child: Row(
                           children: [
@@ -817,7 +1255,8 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.7),
                         borderRadius: BorderRadius.circular(20),
@@ -849,10 +1288,9 @@ class _CaptureWallPageState extends State<CaptureWallPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text(
+                CaptureMarkdownPreview(
                   item.content,
                   maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 16,
                     height: 1.5,
@@ -927,7 +1365,8 @@ class _WeekdayRow extends StatelessWidget {
             child: Center(
               child: Text(
                 l,
-                style: TextStyle(fontSize: 12, color: theme.colorScheme.outline),
+                style:
+                    TextStyle(fontSize: 12, color: theme.colorScheme.outline),
               ),
             ),
           ),

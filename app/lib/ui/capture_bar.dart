@@ -7,6 +7,7 @@ import '../models/capture_item.dart';
 import '../services/analytics_service.dart';
 import '../services/audio_recorder.dart';
 import '../services/capture_storage.dart';
+import '../services/tagging_service.dart';
 import '../services/whisper_service.dart';
 import '../theme/app_theme.dart';
 
@@ -68,6 +69,7 @@ class _TextCaptureBarState extends State<TextCaptureBar> {
       await CaptureStorage.instance.insert(
         CaptureItem(content: content, capturedAt: DateTime.now()),
       );
+      unawaited(TaggingService.instance.tagPending());
       AnalyticsService.instance.trackEvent('capture_text_saved',
           properties: {'length': content.length});
       widget.onDone();
@@ -211,6 +213,7 @@ class _ClipboardCaptureBarState extends State<ClipboardCaptureBar> {
         await CaptureStorage.instance.insert(
           CaptureItem(content: text, capturedAt: DateTime.now(), sourceHint: 'clipboard'),
         );
+        unawaited(TaggingService.instance.tagPending());
         AnalyticsService.instance.trackEvent('capture_clipboard_saved',
             properties: {'length': text.length});
         if (mounted) setState(() => _status = '✓ 已保存最近复制内容');
@@ -325,6 +328,7 @@ class _VoiceCaptureBarState extends State<VoiceCaptureBar> {
       await CaptureStorage.instance.insert(
         CaptureItem(content: text, capturedAt: DateTime.now(), sourceHint: 'voice'),
       );
+      unawaited(TaggingService.instance.tagPending());
       AnalyticsService.instance.trackEvent('capture_voice_saved',
           properties: {'seconds': _seconds, 'hasTranscript': _transcript.isNotEmpty});
     } catch (e) {

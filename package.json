@@ -13,7 +13,8 @@
     "start": "electron .",
     "build:web": "node scripts/build-web.mjs",
     "package": "node scripts/package.mjs",
-    "dist": "npm run build:web && npm run package"
+    "dist": "npm run build:web && npm run package",
+    "test:sync-db": "node scripts/desktop-sync-db-test.mjs"
   },
   "dependencies": {
     "sql.js": "^1.17.0"

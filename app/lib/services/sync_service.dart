@@ -1,9 +1,15 @@
+import 'package:flutter/foundation.dart';
+
 import 'bridge.dart';
 
 /// 跨设备同步（Windows 端由 Electron 主进程执行，手机端由同步逻辑执行）。
 /// 这里只负责在设置页读写同步配置和触发立即同步。
 class SyncService {
   SyncService._();
+  static final SyncService instance = SyncService._();
+
+  /// Shared UI 代码监听该通知器；Windows 端拉取后由 Electron 刷新整个页面。
+  final ValueNotifier<int> dataVersion = ValueNotifier<int>(0);
 
   /// 返回 {config: {enabled,url,token,policy}, state: {...}, deviceName}
   static Future<Map<String, dynamic>> status() async {

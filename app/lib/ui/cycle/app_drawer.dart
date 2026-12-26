@@ -9,10 +9,12 @@ class AppDrawer extends StatelessWidget {
     super.key,
     required this.selected,
     required this.onSelect,
+    this.onOpenChatHistory,
   });
 
   final AppSection selected;
   final ValueChanged<AppSection> onSelect;
+  final VoidCallback? onOpenChatHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +66,21 @@ class AppDrawer extends StatelessWidget {
                   onSelect(section);
                 },
               ),
+            if (onOpenChatHistory != null) ...[
+              const Divider(height: 1, indent: 16, endIndent: 16),
+              ListTile(
+                leading: Icon(
+                  Icons.forum_outlined,
+                  color: theme.colorScheme.outline,
+                ),
+                title: const Text('AI 对话历史'),
+                subtitle: const Text('跨灵感继续追问'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  onOpenChatHistory!();
+                },
+              ),
+            ],
           ],
         ),
       ),

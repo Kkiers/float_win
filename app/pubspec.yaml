@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.14.4
+  sdk: ^3.12.2
 
 dependencies:
   flutter:
@@ -13,6 +13,7 @@ dependencies:
   intl: ^0.20.2
   shared_preferences: ^2.5.3
   flutter_markdown: ^0.7.7+1
+  markdown: ^7.3.1
 
 dev_dependencies:
   flutter_test:
@@ -21,6 +22,32 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/dontbesilent/README.md
+    - assets/dontbesilent/skills/dbs/
+    - assets/dontbesilent/skills/dbs-diagnosis/
+    - assets/dontbesilent/skills/dbs-benchmark/
+    - assets/dontbesilent/skills/dbs-jtbd/
+    - assets/dontbesilent/skills/dbs-goal/
+    - assets/dontbesilent/skills/dbs-good-question/
+    - assets/dontbesilent/skills/dbs-deconstruct/
+    - assets/dontbesilent/skills/dbs-theory-grounding/
+    - assets/dontbesilent/skills/dbs-standard-answer/
+    - assets/dontbesilent/skills/dbs-content/
+    - assets/dontbesilent/skills/dbs-title-cover-intro/
+    - assets/dontbesilent/skills/dbs-resonate/
+    - assets/dontbesilent/skills/dbs-script-flow/
+    - assets/dontbesilent/skills/dbs-content-value/
+    - assets/dontbesilent/skills/dbs-spread/
+    - assets/dontbesilent/skills/dbs-ai-check/
+    - assets/dontbesilent/skills/dbs-content-risk-check/
+    - assets/dontbesilent/skills/dbs-plain-writing/
+    - assets/dontbesilent/skills/dbs-speak-human/
+    - assets/dontbesilent/skills/dbs-wechat-html/
+    - assets/dontbesilent/skills/dbs-action/
+    - assets/dontbesilent/skills/dbs-learning/
+    - assets/dontbesilent/skills/dbs-chatroom/
+    - assets/dontbesilent/skills/dbs-chatroom-austrian/
   fonts:
     - family: NotoSansSC
       fonts:

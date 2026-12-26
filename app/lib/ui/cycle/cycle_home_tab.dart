@@ -39,17 +39,25 @@ class CycleHomeTab extends StatefulWidget {
 class _CycleHomeTabState extends State<CycleHomeTab> {
   bool _busy = false;
 
-  PeriodEpisode? get _openEpisode {
+  PeriodEpisode? get _currentEpisode {
+    PeriodEpisode? current;
     for (final e in widget.episodes) {
-      if (e.isOngoing) return e;
+      final start = CycleDates.dateOnly(e.startDate);
+      final end = e.endDate == null ? null : CycleDates.dateOnly(e.endDate!);
+      if (!start.isAfter(widget.today) &&
+          (end == null || !end.isBefore(widget.today))) {
+        if (current == null || start.isAfter(current.startDate)) current = e;
+      }
     }
-    return null;
+    return current;
   }
 
   PeriodEpisode? get _lastClosed {
     PeriodEpisode? last;
     for (final e in widget.episodes) {
-      if (!e.isOngoing) last = e;
+      if (e.endDate != null && e.endDate!.isBefore(widget.today)) {
+        if (last == null || e.startDate.isAfter(last.startDate)) last = e;
+      }
     }
     return last;
   }
@@ -67,10 +75,15 @@ class _CycleHomeTabState extends State<CycleHomeTab> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final open = _openEpisode;
+      final open = _currentEpisode;
       if (open == null) {
-        await CycleStorage.instance
-            .insertEpisode(PeriodEpisode(startDate: widget.today));
+        final end = CycleDates.addDays(
+          widget.today,
+          widget.settings.typicalPeriodLength.clamp(1, 14) - 1,
+        );
+        await CycleStorage.instance.insertEpisode(
+          PeriodEpisode(startDate: widget.today, endDate: end),
+        );
         AnalyticsService.instance.trackEvent('cycle_period_started',
             properties: {'date': CycleDates.dateKey(widget.today)});
       } else {
@@ -136,13 +149,13 @@ class _CycleHomeTabState extends State<CycleHomeTab> {
         ],
         _CycleInfoCard(
           prediction: widget.prediction,
-          openEpisode: _openEpisode,
+          openEpisode: _currentEpisode,
           lastClosed: _lastClosed,
           today: widget.today,
         ),
         const SizedBox(height: 20),
         _PeriodToggleButton(
-          ongoing: _openEpisode != null,
+          ongoing: _currentEpisode != null,
           busy: _busy,
           onPressed: _togglePeriod,
         ),
@@ -497,7 +510,8 @@ class _PeriodToggleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = busy ? '请稍候...' : (ongoing ? '结束了' : '月经来了');
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14));
 
     if (ongoing) {
       return SizedBox(
@@ -511,7 +525,8 @@ class _PeriodToggleButton extends StatelessWidget {
             shape: shape,
           ),
           child: Text(label,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
         ),
       );
     }

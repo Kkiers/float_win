@@ -28,6 +28,18 @@ const SYNC_TABLES = {
   captures: ['captures', 'capture_appends', 'chat_sessions', 'chat_messages'],
   cycle: ['period_episodes', 'day_records', 'cycle_settings'],
 };
+// Added by the newer Android client (favorites, tags, chat enhancements).
+// Optional so snapshots from older clients remain readable.
+const OPTIONAL_SYNC_TABLES = {
+  captures: [
+    'chat_highlights',
+    'tags',
+    'capture_tags',
+    'favorite_nodes',
+    'favorite_links',
+    'app_meta',
+  ],
+};
 
 if (!TOKEN) {
   console.error('FLOAT_SYNC_TOKEN is required. Generate one with:\n' +
@@ -123,6 +135,14 @@ function validateSnapshot(snapshot) {
     for (const table of tables) {
       const rows = snapshot[db] && snapshot[db][table];
       if (!Array.isArray(rows)) return `缺少数据表：${table}`;
+      if (rows.length > 1_000_000) return `数据表 ${table} 记录过多`;
+    }
+  }
+  for (const [db, tables] of Object.entries(OPTIONAL_SYNC_TABLES)) {
+    for (const table of tables) {
+      const rows = snapshot[db] && snapshot[db][table];
+      if (rows === undefined) continue;
+      if (!Array.isArray(rows)) return `数据表 ${table} 格式无效`;
       if (rows.length > 1_000_000) return `数据表 ${table} 记录过多`;
     }
   }

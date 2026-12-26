@@ -3,14 +3,18 @@ import 'package:flutter/services.dart';
 
 import '../models/capture_append.dart';
 import '../models/capture_item.dart';
+import '../models/capture_tag.dart';
 import '../models/chat_session.dart';
 import '../models/thinker_persona.dart';
 import '../services/capture_storage.dart';
 import '../services/chat_storage.dart';
 import '../theme/app_theme.dart';
+import 'favorite_dialogs.dart';
 import 'ai_chat_page.dart';
 import 'capture_card.dart';
 import 'capture_card_deck.dart';
+import 'capture_markdown.dart';
+import 'capture_tags.dart';
 import 'model_picker_sheet.dart';
 
 /// 详情页：全屏 PageView 左右滑切换；三层分离——看想法（全屏）/ 选模型（半屏）/ 卡片流对话（全屏）。
@@ -37,6 +41,7 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
 
   /// 每条想法各自的「追加块」缓存（key = capture id）。
   final Map<int, List<CaptureAppend>> _appends = {};
+  List<CaptureTag> _allTags = const [];
 
   @override
   void initState() {
@@ -45,6 +50,12 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
     _items = List.of(widget.items);
     _ensureSessions(_items[widget.initialIndex]);
     _ensureAppends(_items[widget.initialIndex]);
+    _loadTags();
+  }
+
+  Future<void> _loadTags() async {
+    final tags = await CaptureStorage.instance.getAllTags();
+    if (mounted) setState(() => _allTags = tags);
   }
 
   @override
@@ -90,6 +101,239 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
       final i = _items.indexWhere((e) => e.id == id);
       if (i >= 0) _items[i] = updated;
     });
+  }
+
+  CaptureItem _currentById(CaptureItem fallback) {
+    final id = fallback.id;
+    if (id == null) return fallback;
+    for (final item in _items) {
+      if (item.id == id) return item;
+    }
+    return fallback;
+  }
+
+  Future<void> _toggleTag(CaptureItem item, CaptureTag tag) async {
+    final captureId = item.id;
+    final tagId = tag.id;
+    if (captureId == null || tagId == null) return;
+    final selected = item.tags.any((e) => e.id == tagId);
+    final next = item.tags.map((e) => e.id).whereType<int>().toSet();
+    if (selected) {
+      next.remove(tagId);
+    } else {
+      next.add(tagId);
+    }
+    await CaptureStorage.instance.setTagsForCapture(captureId, next);
+    await _refreshItem(item);
+  }
+
+  Future<void> _createTag(CaptureItem item, {bool attach = true}) async {
+    final name = await showNewTagDialog(context);
+    if (name == null || !mounted) return;
+    try {
+      final tag = await CaptureStorage.instance.createTag(name);
+      await _loadTags();
+      if (attach && item.id != null && tag.id != null) {
+        final next = item.tags.map((e) => e.id).whereType<int>().toSet()
+          ..add(tag.id!);
+        await CaptureStorage.instance.setTagsForCapture(item.id!, next);
+        await _refreshItem(item);
+      }
+    } on ArgumentError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message?.toString() ?? '标签名无效')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showTagManager(CaptureItem item) async {
+    await _loadTags();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '标签管理',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.cycleTextNavy,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final name = await showNewTagDialog(ctx);
+                        if (name == null) return;
+                        try {
+                          await CaptureStorage.instance.createTag(name);
+                          final tags =
+                              await CaptureStorage.instance.getAllTags();
+                          if (mounted) setState(() => _allTags = tags);
+                          setSheetState(() {});
+                        } on ArgumentError catch (e) {
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                  content:
+                                      Text(e.message?.toString() ?? '标签名无效')),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('新建'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '内置标签使用固定语义色；自定义标签会从 8 色色板自动取色。',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF8A857D)),
+                ),
+                const SizedBox(height: 16),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final tag in _allTags)
+                          CaptureTagChip(
+                            tag: tag,
+                            selected: _currentById(item)
+                                .tags
+                                .any((e) => e.id == tag.id),
+                            onTap: () async {
+                              await _toggleTag(_currentById(item), tag);
+                              setSheetState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleFavorite(CaptureItem item) async {
+    final id = item.id;
+    if (id == null) return;
+    if (item.isFavorite) {
+      final links = await CaptureStorage.instance.getFavoriteLinksFor(id);
+      if (!mounted) return;
+      if (links.isNotEmpty) {
+        final ok = await confirmFavoriteRemoval(
+          context: context,
+          item: item,
+          links: links,
+          allItems: _items,
+        );
+        if (!ok) return;
+      }
+      await CaptureStorage.instance.setFavorite(id, favorite: false);
+    } else {
+      final note = await _askFavoriteNote();
+      if (!mounted) return;
+      await CaptureStorage.instance.setFavorite(id, favorite: true, note: note);
+    }
+    await _refreshItem(item);
+  }
+
+  Future<String?> _askFavoriteNote() async {
+    final controller = TextEditingController();
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          18,
+          20,
+          20 + MediaQuery.of(ctx).viewInsets.bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '为什么珍藏它？',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: AppTheme.cycleTextNavy,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              '可留一句当时的触动，也可以跳过。',
+              style: TextStyle(fontSize: 12, color: Color(0xFF8A857D)),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 3,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText: '它改变了我的哪个想法？',
+                filled: true,
+                fillColor: const Color(0xFFF6F6F3),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(ctx).pop(''),
+                    child: const Text('跳过'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.cycleAccent,
+                    ),
+                    onPressed: () =>
+                        Navigator.of(ctx).pop(controller.text.trim()),
+                    child: const Text('收藏'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    return result;
   }
 
   Future<void> _copy(CaptureItem item) async {
@@ -176,8 +420,26 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
               onTap: () => Navigator.of(ctx).pop('copy'),
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: Color(0xFFE5484D)),
-              title: const Text('删除', style: TextStyle(color: Color(0xFFE5484D))),
+              leading: const Icon(Icons.new_label_outlined),
+              title: const Text('新建标签'),
+              onTap: () => Navigator.of(ctx).pop('new_tag'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.label_outline),
+              title: const Text('标签管理'),
+              onTap: () => Navigator.of(ctx).pop('manage_tags'),
+            ),
+            if (item.isFavorite)
+              ListTile(
+                leading: const Icon(Icons.edit_note_outlined),
+                title: const Text('编辑收藏理由'),
+                onTap: () => Navigator.of(ctx).pop('favorite_note'),
+              ),
+            ListTile(
+              leading:
+                  const Icon(Icons.delete_outline, color: Color(0xFFE5484D)),
+              title:
+                  const Text('删除', style: TextStyle(color: Color(0xFFE5484D))),
               onTap: () => Navigator.of(ctx).pop('delete'),
             ),
             const SizedBox(height: 8),
@@ -190,12 +452,22 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
       _copy(item);
     } else if (action == 'edit') {
       _edit(item);
+    } else if (action == 'new_tag') {
+      _createTag(item);
+    } else if (action == 'manage_tags') {
+      _showTagManager(item);
+    } else if (action == 'favorite_note') {
+      final note = await _askFavoriteNote();
+      if (!mounted) return;
+      await CaptureStorage.instance.updateFavoriteNote(item.id!, note);
+      await _refreshItem(item);
     } else if (action == 'delete') {
       _delete(item);
     }
   }
 
-  Future<void> _showHistory(CaptureItem item, List<ChatSession> sessions) async {
+  Future<void> _showHistory(
+      CaptureItem item, List<ChatSession> sessions) async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.white,
@@ -242,9 +514,17 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
                           color: AppTheme.cycleAccent,
                         ),
                       ),
-                      title: Text(ThinkerPersonas.byId(s.personaId).name),
-                      subtitle: Text('${_sessionDate(s.createdAt)} · ${s.messages.length} 条消息'),
-                      trailing: const Icon(Icons.chevron_right, size: 20, color: Color(0xFFC7C3BC)),
+                      title: Text(
+                        s.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '${ThinkerPersonas.byId(s.personaId).name} · '
+                        '${_sessionDate(s.createdAt)} · ${s.messages.length} 条消息',
+                      ),
+                      trailing: const Icon(Icons.chevron_right,
+                          size: 20, color: Color(0xFFC7C3BC)),
                       onTap: () {
                         Navigator.of(ctx).pop();
                         _resumeSession(item, s);
@@ -292,6 +572,21 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
             color: Theme.of(context).colorScheme.outline,
           ),
         ),
+        actions: [
+          IconButton(
+            tooltip: current.isFavorite ? '取消收藏' : '收藏',
+            onPressed: () => _toggleFavorite(current),
+            icon: Icon(
+              current.isFavorite
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              color: current.isFavorite
+                  ? const Color(0xFFE85D75)
+                  : AppTheme.cycleTextNavy,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Column(
         children: [
@@ -340,7 +635,8 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
                   color: style.bg,
                   borderRadius: BorderRadius.circular(20),
@@ -365,6 +661,56 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
           ),
           const SizedBox(height: 14),
           _originalCard(item),
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final tag in _allTags)
+                  CaptureTagChip(
+                    tag: tag,
+                    selected: item.tags.any((e) => e.id == tag.id),
+                    onTap: () => _toggleTag(item, tag),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add, size: 16),
+                  label: const Text('新建标签'),
+                  onPressed: () => _createTag(item),
+                ),
+              ],
+            ),
+          ),
+          if (item.favoriteNote case final note? when note.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF4F6),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.favorite_rounded,
+                      size: 16, color: Color(0xFFE85D75)),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      note,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: Color(0xFF6E4450),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Text(
             captureFullTime(item.capturedAt),
@@ -377,7 +723,8 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
             const SizedBox(height: 20),
             const Row(
               children: [
-                Icon(Icons.add_circle_outline, size: 15, color: Color(0xFF9A968F)),
+                Icon(Icons.add_circle_outline,
+                    size: 15, color: Color(0xFF9A968F)),
                 SizedBox(width: 6),
                 Text(
                   '追加记录',
@@ -394,14 +741,7 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
   }
 
   Widget _originalCard(CaptureItem item) {
-    return Text(
-      item.content,
-      style: const TextStyle(
-        fontSize: 18,
-        height: 1.6,
-        color: AppTheme.cycleTextNavy,
-      ),
-    );
+    return CaptureMarkdown(item.content, fontSize: 18);
   }
 
   Widget _appendCard(CaptureAppend a) {
@@ -419,7 +759,8 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
         children: [
           Row(
             children: [
-              const Icon(Icons.add_comment_outlined, size: 13, color: Color(0xFF9A968F)),
+              const Icon(Icons.add_comment_outlined,
+                  size: 13, color: Color(0xFF9A968F)),
               const SizedBox(width: 5),
               Text(
                 '追加 · ${relativeTime(a.createdAt)}',
@@ -428,14 +769,7 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            a.content,
-            style: const TextStyle(
-              fontSize: 15,
-              height: 1.55,
-              color: AppTheme.cycleTextNavy,
-            ),
-          ),
+          CaptureMarkdown(a.content),
         ],
       ),
     );
@@ -458,7 +792,8 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
           ),
           child: Row(
             children: [
-              const Icon(Icons.psychology_outlined, size: 20, color: AppTheme.cycleAccent),
+              const Icon(Icons.psychology_outlined,
+                  size: 20, color: AppTheme.cycleAccent),
               const SizedBox(width: 10),
               Text(
                 '${sessions.length} 次追问',
@@ -474,11 +809,13 @@ class _CaptureDetailPageState extends State<CaptureDetailPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF9A968F)),
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFF9A968F)),
                 ),
               ),
               const SizedBox(width: 2),
-              const Icon(Icons.chevron_right, size: 20, color: Color(0xFFC7C3BC)),
+              const Icon(Icons.chevron_right,
+                  size: 20, color: Color(0xFFC7C3BC)),
             ],
           ),
         ),
@@ -555,7 +892,8 @@ class _EditSheetState extends State<_EditSheet> {
   Widget build(BuildContext context) {
     final maxHeight = MediaQuery.of(context).size.height * 0.7;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: Column(
@@ -608,7 +946,8 @@ class _EditSheetState extends State<_EditSheet> {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               child: FilledButton(
                 onPressed: _save,
-                style: FilledButton.styleFrom(backgroundColor: AppTheme.cycleAccent),
+                style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.cycleAccent),
                 child: const Text('保存'),
               ),
             ),

@@ -13,12 +13,16 @@ import '../../theme/app_theme.dart';
 class CycleDaySets {
   const CycleDaySets({
     required this.recorded,
+    this.planned = const <String>{},
     required this.predicted,
     required this.symptom,
   });
 
   /// 已记录经期日（实心玫瑰）。
   final Set<String> recorded;
+
+  /// 本次经期尚未到来的计划日（浅实心玫瑰）。
+  final Set<String> planned;
 
   /// 预测经期日（空心玫瑰）。
   final Set<String> predicted;
@@ -28,6 +32,7 @@ class CycleDaySets {
 
   static const empty = CycleDaySets(
     recorded: <String>{},
+    planned: <String>{},
     predicted: <String>{},
     symptom: <String>{},
   );
@@ -39,11 +44,18 @@ class CycleDaySets {
     required DateTime today,
   }) {
     final recorded = <String>{};
+    final planned = <String>{};
+    final todayKey = CycleDates.dateKey(today);
     for (final e in episodes) {
       final last = e.endDate ?? today; // 进行中截止到今天
       var d = CycleDates.dateOnly(e.startDate);
       while (!d.isAfter(last)) {
-        recorded.add(CycleDates.dateKey(d));
+        final key = CycleDates.dateKey(d);
+        if (key.compareTo(todayKey) > 0) {
+          planned.add(key);
+        } else {
+          recorded.add(key);
+        }
         d = CycleDates.addDays(d, 1);
       }
     }
@@ -51,7 +63,7 @@ class CycleDaySets {
     final predicted = <String>{};
     for (final d in prediction.predictedWindowDays) {
       final k = CycleDates.dateKey(d);
-      if (!recorded.contains(k)) predicted.add(k);
+      if (!recorded.contains(k) && !planned.contains(k)) predicted.add(k);
     }
 
     final symptom = <String>{};
@@ -63,6 +75,7 @@ class CycleDaySets {
 
     return CycleDaySets(
       recorded: recorded,
+      planned: planned,
       predicted: predicted,
       symptom: symptom,
     );
@@ -85,6 +98,7 @@ class DayMarkers extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isRecorded = sets.recorded.contains(dateKey);
+    final isPlanned = sets.planned.contains(dateKey);
     final isPredicted = sets.predicted.contains(dateKey);
     final isSymptom = sets.symptom.contains(dateKey);
 
@@ -94,6 +108,9 @@ class DayMarkers extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (isRecorded) _dot(AppTheme.cycleRose, filled: true),
+          if (isPlanned)
+            _dot(AppTheme.cycleRose.withValues(alpha: 0.55),
+                filled: true, small: true),
           if (isPredicted) _dot(AppTheme.cycleRose, filled: false),
           if (isSymptom) _dot(symptomColor, filled: true),
         ],
@@ -101,10 +118,10 @@ class DayMarkers extends StatelessWidget {
     );
   }
 
-  Widget _dot(Color color, {required bool filled}) {
+  Widget _dot(Color color, {required bool filled, bool small = false}) {
     return Container(
-      width: 6.5,
-      height: 6.5,
+      width: small ? 5 : 6.5,
+      height: small ? 5 : 6.5,
       margin: const EdgeInsets.symmetric(horizontal: 1),
       decoration: BoxDecoration(
         shape: BoxShape.circle,

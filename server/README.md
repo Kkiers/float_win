@@ -72,6 +72,14 @@ Windows 客户端用这个参数避免每 20 秒重复下载大快照。
 
 ## 快速开始（Node 直接运行）
 
+Windows 本机最简单的方式是运行仓库自带脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File server\run-local.ps1
+```
+
+脚本会在 `server\data\token.txt` 生成并复用随机令牌，自动设置 `FLOAT_SYNC_TOKEN` / `PORT` / `DATA_DIR`，打印本机地址、局域网地址和令牌后启动服务器。下面是手动启动与部署方式。
+
 生成令牌：
 
 ```bash
@@ -237,4 +245,4 @@ Windows 端的同步管理器在 `desktop/main.js`：
 
 ## Android 端
 
-当前仓库没有包含 Android 同步客户端，原 Android 版也不能识别这个服务器。要让手机端参与同步，需要按本协议在 Android 端实现同样的快照上传/下载、冲突和配置界面，并使用与现有安装一致的签名构建 APK（签名不一致时只能卸载重装，可能清空旧数据）。详见仓库根目录 README 的“手机端同步现状”。
+Android 端已实现同样的 `GET/PUT /api/state` 同步协议：在 Float 左侧抽屉进入「跨设备同步」，填写与电脑端相同的服务器地址和令牌即可。手机端快照包含收藏星标与连线、标签、对话标题/上下文/高亮、周期记录等完整数据。升级安装需要与旧版使用相同签名；签名不一致时请先备份数据，避免直接卸载导致应用私有数据被清空。详见仓库根目录 README 的「跨设备同步」。

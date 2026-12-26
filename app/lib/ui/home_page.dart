@@ -5,6 +5,7 @@ import '../services/overlay_manager.dart';
 import '../theme/app_theme.dart';
 import 'ai_settings_page.dart';
 import 'capture_wall.dart';
+import 'chat_history_page.dart';
 import 'cycle/app_drawer.dart';
 import 'cycle/app_section.dart';
 import 'cycle/cycle_page.dart';
@@ -116,6 +117,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _scaffoldKey.currentState?.openDrawer();
   }
 
+  void _openChatHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const ChatHistoryPage()),
+    );
+  }
+
   void _selectSection(AppSection section) {
     if (_section == section) return;
     setState(() {
@@ -135,7 +142,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     return Scaffold(
       key: _scaffoldKey,
-      drawer: AppDrawer(selected: _section, onSelect: _selectSection),
+      drawer: AppDrawer(
+        selected: _section,
+        onSelect: _selectSection,
+        onOpenChatHistory: _openChatHistory,
+      ),
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.menu),
@@ -162,6 +173,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.forum_outlined),
+            onPressed: _openChatHistory,
+            tooltip: 'AI 对话历史',
+          ),
           IconButton(
             icon: Icon(
               _overlayActive ? Icons.brightness_1 : Icons.brightness_1_outlined,

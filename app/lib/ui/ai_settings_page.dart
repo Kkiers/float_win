@@ -324,9 +324,9 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
                 const SizedBox(height: 28),
                 _sectionTitle('跨设备同步'),
                 Text(
-                  '需要先在可访问的服务器上运行仓库里的 server/sync-server.mjs'
-                  '（Docker 亦可）。另一台设备需使用本协议的同步客户端；目前 Windows 端已实现，'
-                  'Android 端改造见仓库 README。同步按整机数据快照进行，未同步时数据只保存在本机。',
+                  '先在可访问的服务器上运行仓库里的 server/run-local.ps1'
+                  '（或 server/sync-server.mjs、Docker）。Android 端在侧边栏「跨设备同步」'
+                  '填写同一服务器地址和令牌。同步按整机数据快照进行，未同步时数据只保存在本机。',
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: theme.colorScheme.outline),
                 ),

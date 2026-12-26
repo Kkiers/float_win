@@ -1,0 +1,59 @@
+name: float
+description: 零摩擦灵感捕获 — 悬浮窗一键捞住闪念
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_overlay_window: ^0.4.5
+  permission_handler: ^11.3.1
+  sqflite: ^2.3.3+1
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  intl: ^0.19.0
+  http: ^1.2.0
+  crypto: ^3.0.3
+  shared_preferences: ^2.2.0
+  flutter_markdown: ^0.7.7+1
+  markdown: ^7.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  mockito: ^5.4.4
+  build_runner: ^2.4.9
+  sqflite_common_ffi: ^2.4.2
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/dontbesilent/README.md
+    - assets/dontbesilent/skills/dbs/
+    - assets/dontbesilent/skills/dbs-diagnosis/
+    - assets/dontbesilent/skills/dbs-benchmark/
+    - assets/dontbesilent/skills/dbs-jtbd/
+    - assets/dontbesilent/skills/dbs-goal/
+    - assets/dontbesilent/skills/dbs-good-question/
+    - assets/dontbesilent/skills/dbs-deconstruct/
+    - assets/dontbesilent/skills/dbs-theory-grounding/
+    - assets/dontbesilent/skills/dbs-standard-answer/
+    - assets/dontbesilent/skills/dbs-content/
+    - assets/dontbesilent/skills/dbs-title-cover-intro/
+    - assets/dontbesilent/skills/dbs-resonate/
+    - assets/dontbesilent/skills/dbs-script-flow/
+    - assets/dontbesilent/skills/dbs-content-value/
+    - assets/dontbesilent/skills/dbs-spread/
+    - assets/dontbesilent/skills/dbs-ai-check/
+    - assets/dontbesilent/skills/dbs-content-risk-check/
+    - assets/dontbesilent/skills/dbs-plain-writing/
+    - assets/dontbesilent/skills/dbs-speak-human/
+    - assets/dontbesilent/skills/dbs-wechat-html/
+    - assets/dontbesilent/skills/dbs-action/
+    - assets/dontbesilent/skills/dbs-learning/
+    - assets/dontbesilent/skills/dbs-chatroom/
+    - assets/dontbesilent/skills/dbs-chatroom-austrian/

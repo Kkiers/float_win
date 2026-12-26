@@ -7,6 +7,7 @@ import '../../services/analytics_service.dart';
 import '../../services/cycle_dates.dart';
 import '../../services/cycle_predictor.dart';
 import '../../services/cycle_storage.dart';
+import '../../services/sync_service.dart';
 import '../../theme/app_theme.dart';
 import 'cycle_calendar_tab.dart';
 import 'cycle_home_tab.dart';
@@ -44,13 +45,19 @@ class _CyclePageState extends State<CyclePage>
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    SyncService.instance.dataVersion.addListener(_onSyncedDataChanged);
     _reload();
   }
 
   @override
   void dispose() {
+    SyncService.instance.dataVersion.removeListener(_onSyncedDataChanged);
     _tabController.dispose();
     super.dispose();
+  }
+
+  void _onSyncedDataChanged() {
+    _reload();
   }
 
   Future<void> _reload() async {
@@ -68,7 +75,8 @@ class _CyclePageState extends State<CyclePage>
     );
 
     if (prediction.nextPeriodStart != null) {
-      AnalyticsService.instance.trackEvent('cycle_prediction_shown', properties: {
+      AnalyticsService.instance
+          .trackEvent('cycle_prediction_shown', properties: {
         'next_start': CycleDates.dateKey(prediction.nextPeriodStart!),
         'days_until_next': prediction.daysUntilNext,
       });
@@ -104,17 +112,18 @@ class _CyclePageState extends State<CyclePage>
     await CycleStorage.instance.insertEpisode(end.isAfter(today)
         ? PeriodEpisode(startDate: lastStart)
         : PeriodEpisode(startDate: lastStart, endDate: end));
-    AnalyticsService.instance.trackEvent('cycle_onboarding_completed',
-        properties: {
-          'last_start': CycleDates.dateKey(lastStart),
-          'cycle_length': cycleLen,
-          'period_length': periodLen,
-        });
+    AnalyticsService.instance
+        .trackEvent('cycle_onboarding_completed', properties: {
+      'last_start': CycleDates.dateKey(lastStart),
+      'cycle_length': cycleLen,
+      'period_length': periodLen,
+    });
     await _reload();
   }
 
   Future<void> _skipOnboarding() async {
-    await CycleStorage.instance.saveSettings(_settings.copyWith(onboarded: true));
+    await CycleStorage.instance
+        .saveSettings(_settings.copyWith(onboarded: true));
     AnalyticsService.instance.trackEvent('cycle_onboarding_skipped');
     await _reload();
   }
@@ -186,8 +195,10 @@ class _CyclePageState extends State<CyclePage>
                 ),
                 CycleStatsTab(
                   episodes: _episodes,
+                  dayRecords: _dayRecords,
                   prediction: _prediction,
                   settings: _settings,
+                  today: _today,
                 ),
               ],
             ),

@@ -4,6 +4,7 @@ import '../../models/day_record.dart';
 import '../../models/period_episode.dart';
 import '../../services/analytics_service.dart';
 import '../../services/cycle_dates.dart';
+import '../../services/cycle_edit_plan.dart';
 import '../../services/cycle_episode_editor.dart';
 import '../../services/cycle_storage.dart';
 import '../../theme/app_theme.dart';
@@ -39,14 +40,43 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
   late int _periodDays;
   bool _saving = false;
 
-  bool get _isFuture =>
-      CycleDates.dateOnly(widget.date).isAfter(CycleDates.dateOnly(widget.today));
+  bool get _isFuture => CycleDates.dateOnly(widget.date)
+      .isAfter(CycleDates.dateOnly(widget.today));
 
   bool get _isPeriodDay => CycleEpisodeEditor.isPeriodDay(
         widget.episodes,
         widget.date,
         today: widget.today,
       );
+
+  bool get _isAdjacentExtension => CycleEditPlan.isAdjacentExtension(
+        widget.episodes,
+        widget.date,
+        today: widget.today,
+      );
+
+  CyclePeriodPreview? get _preview => CycleEditPlan.preview(
+        episodes: widget.episodes,
+        date: widget.date,
+        on: _periodOn,
+        days: _periodDays,
+        typicalPeriodLength: widget.typicalPeriodLength,
+        today: widget.today,
+      );
+
+  void _choosePeriod(bool value) {
+    setState(() {
+      _periodOn = value;
+      if (value && !_isPeriodDay) {
+        _periodDays = _isAdjacentExtension
+            ? 1
+            : widget.typicalPeriodLength.clamp(
+                CycleEditPlan.minDays,
+                CycleEditPlan.maxDays,
+              );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -61,7 +91,8 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
           today: widget.today,
         ) ??
         widget.typicalPeriodLength;
-    _periodDays = base.clamp(1, 10).toInt();
+    _periodDays =
+        base.clamp(CycleEditPlan.minDays, CycleEditPlan.maxDays).toInt();
   }
 
   @override
@@ -84,29 +115,29 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
           today: widget.today,
         );
         final periodChanged = _periodOn != _isPeriodDay ||
-            (_periodOn && currentLen != _periodDays);
+            (_periodOn &&
+                !CycleEditPlan.isAdjacentExtension(
+                  widget.episodes,
+                  widget.date,
+                  today: widget.today,
+                ) &&
+                currentLen != _periodDays);
         if (periodChanged) {
-          final next = _periodOn
-              ? CycleEpisodeEditor.setPeriodRange(
-                  widget.episodes,
-                  widget.date,
-                  CycleDates.addDays(widget.date, _periodDays - 1),
-                  true,
-                  today: widget.today,
-                )
-              : CycleEpisodeEditor.setPeriodDay(
-                  widget.episodes,
-                  widget.date,
-                  false,
-                  today: widget.today,
-                );
+          final next = CycleEditPlan.apply(
+            episodes: widget.episodes,
+            date: widget.date,
+            on: _periodOn,
+            days: _periodDays,
+            typicalPeriodLength: widget.typicalPeriodLength,
+            today: widget.today,
+          );
           await CycleStorage.instance.saveEpisodes(next);
-          AnalyticsService.instance.trackEvent('cycle_period_day_toggled',
-              properties: {
-                'date': CycleDates.dateKey(widget.date),
-                'on': _periodOn,
-                'days': _periodOn ? _periodDays : 1,
-              });
+          AnalyticsService.instance
+              .trackEvent('cycle_period_day_toggled', properties: {
+            'date': CycleDates.dateKey(widget.date),
+            'on': _periodOn,
+            'days': _periodOn ? _periodDays : 1,
+          });
         }
       }
 
@@ -116,12 +147,12 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
         cramps: _cramps,
         note: note.isEmpty ? null : note,
       ));
-      AnalyticsService.instance.trackEvent('cycle_day_record_saved',
-          properties: {
-            'date': CycleDates.dateKey(widget.date),
-            'flow': _flow?.name,
-            'cramps': _cramps?.name,
-          });
+      AnalyticsService.instance
+          .trackEvent('cycle_day_record_saved', properties: {
+        'date': CycleDates.dateKey(widget.date),
+        'flow': _flow?.name,
+        'cramps': _cramps?.name,
+      });
       if (mounted) Navigator.of(context).pop(true);
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -144,11 +175,11 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
           today: widget.today,
         );
         await CycleStorage.instance.saveEpisodes(next);
-        AnalyticsService.instance.trackEvent('cycle_period_day_toggled',
-            properties: {
-              'date': CycleDates.dateKey(widget.date),
-              'on': false,
-            });
+        AnalyticsService.instance
+            .trackEvent('cycle_period_day_toggled', properties: {
+          'date': CycleDates.dateKey(widget.date),
+          'on': false,
+        });
       }
 
       AnalyticsService.instance.trackEvent('cycle_day_record_deleted',
@@ -159,7 +190,8 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
     }
   }
 
-  bool get _showDelete => widget.existing != null || (!_isFuture && _isPeriodDay);
+  bool get _showDelete =>
+      widget.existing != null || (!_isFuture && _isPeriodDay);
 
   @override
   Widget build(BuildContext context) {
@@ -204,46 +236,102 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
                   _ChoiceChip(
                     label: '有月经',
                     selected: _periodOn,
-                    onTap: () => setState(() => _periodOn = true),
+                    onTap: () => _choosePeriod(true),
                   ),
                   _ChoiceChip(
                     label: '无月经',
                     selected: !_periodOn,
-                    onTap: () => setState(() => _periodOn = false),
+                    onTap: () => _choosePeriod(false),
                   ),
                 ],
               ),
               if (_periodOn) ...[
                 const SizedBox(height: 16),
-                Text('持续天数', style: _labelStyle),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    _StepCircle(
-                      icon: Icons.remove,
-                      onTap: _periodDays > 1
-                          ? () => setState(() => _periodDays--)
-                          : null,
+                if (_isAdjacentExtension && !_isPeriodDay) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.cycleRoseFill,
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Text(
-                        '$_periodDays 天',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.cycleTextNavy,
+                    child: const Row(
+                      children: [
+                        Icon(Icons.link_rounded,
+                            size: 17, color: AppTheme.cycleRose),
+                        SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '紧接已有经期，本次只新增这一天，不会再铺开 5 天。',
+                            style: TextStyle(
+                                fontSize: 12,
+                                height: 1.45,
+                                color: Color(0xFF76505E)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  Text('持续天数', style: _labelStyle),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _StepCircle(
+                        icon: Icons.remove,
+                        onTap: _periodDays > CycleEditPlan.minDays
+                            ? () => setState(() => _periodDays--)
+                            : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          '$_periodDays 天',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.cycleTextNavy,
+                          ),
                         ),
                       ),
+                      _StepCircle(
+                        icon: Icons.add,
+                        onTap: _periodDays < CycleEditPlan.maxDays
+                            ? () => setState(() => _periodDays++)
+                            : null,
+                      ),
+                    ],
+                  ),
+                ],
+                if (_preview case final preview?) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.cycleRoseOutline),
                     ),
-                    _StepCircle(
-                      icon: Icons.add,
-                      onTap: _periodDays < 10
-                          ? () => setState(() => _periodDays++)
-                          : null,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.date_range_outlined,
+                            size: 17, color: AppTheme.cycleRose),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '${CycleDates.formatMonthDay(preview.start)} - ${CycleDates.formatMonthDay(preview.end)} · ${preview.days} 天',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.cycleTextNavy,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ],
             ],
             const SizedBox(height: 20),
@@ -291,11 +379,13 @@ class _DayDetailSheetState extends State<DayDetailSheet> {
                 fillColor: Colors.white,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+                  borderSide:
+                      BorderSide(color: theme.colorScheme.outlineVariant),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+                  borderSide:
+                      BorderSide(color: theme.colorScheme.outlineVariant),
                 ),
               ),
             ),
@@ -367,7 +457,9 @@ class _ChoiceChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        constraints: const BoxConstraints(minHeight: 48),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: selected ? AppTheme.cycleRose : Colors.white,
           borderRadius: BorderRadius.circular(20),
@@ -402,12 +494,13 @@ class _StepCircle extends StatelessWidget {
       onTap: onTap,
       customBorder: const CircleBorder(),
       child: Container(
-        width: 36,
-        height: 36,
+        width: 48,
+        height: 48,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: enabled ? Colors.white : const Color(0xFFF0EDE8),
-          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+          border:
+              Border.all(color: Theme.of(context).colorScheme.outlineVariant),
         ),
         child: Icon(
           icon,

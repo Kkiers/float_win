@@ -131,7 +131,8 @@ class CyclePredictor {
   /// 漏记只会让相邻两次开始日的间隔**变长**（约 1.5~2 倍典型周期），不会变短。
   /// 以「典型周期」与「最短间隔」中的较小者为锚，把 `>= 1.5 × 锚` 的间隔判为漏记并剔除；
   /// 若典型周期缺失（0），退回到「最短间隔」作为锚。
-  static List<RobustCycle> robustCycles(List<DateTime> starts, {int typical = 28}) {
+  static List<RobustCycle> robustCycles(List<DateTime> starts,
+      {int typical = 28}) {
     if (starts.length < 2) return const [];
     final raw = <RobustCycle>[
       for (var i = 1; i < starts.length; i++)
@@ -143,7 +144,8 @@ class CyclePredictor {
     final minDays = raw.map((c) => c.days).reduce((a, b) => a < b ? a : b);
     // 取典型周期与最短间隔的较小者：既避免「典型设得过大」时漏记月份漏网，
     // 也避免真实周期比典型更长时被误删。
-    final anchor = typical > 0 ? (typical < minDays ? typical : minDays) : minDays;
+    final anchor =
+        typical > 0 ? (typical < minDays ? typical : minDays) : minDays;
     final threshold = (anchor * 1.5).round();
     return raw.where((c) => c.days < threshold).toList();
   }
@@ -158,7 +160,9 @@ class CyclePredictor {
 
   int _averagePeriod(
       List<PeriodEpisode> episodes, CycleSettings settings, DateTime today) {
-    final closed = episodes.where((e) => !e.isOngoing).toList();
+    final closed = episodes
+        .where((e) => e.endDate != null && !e.endDate!.isAfter(today))
+        .toList();
     if (closed.isEmpty) return settings.typicalPeriodLength;
     var sum = 0;
     for (final e in closed) {
@@ -170,8 +174,11 @@ class CyclePredictor {
 
   bool _isMenstruating(List<PeriodEpisode> episodes, DateTime today) {
     for (final e in episodes) {
-      // 进行中的 episode：今天在其开始日之后（含当天）即视为仍在经期中。
-      if (e.isOngoing && !e.startDate.isAfter(today)) return true;
+      // 未结束的区间，或结束日在今天之后的已计划区间，都应视为仍在经期中。
+      if (!e.startDate.isAfter(today) &&
+          (e.endDate == null || !e.endDate!.isBefore(today))) {
+        return true;
+      }
     }
     return false;
   }
