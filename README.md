@@ -2,7 +2,7 @@
 
 Float 的 Windows 桌面版。界面来自原 Android 应用的 Flutter 代码（`app/`，编译为 Flutter Web），外壳使用 Electron（`desktop/`），并补充了跨设备同步的 Windows 端实现和独立的同步服务器（`server/`）。
 
-> **手机端说明**：原 Android 版 Float 还没有同步客户端代码。装上这个 Windows 版本和同步服务器后，**电脑可以和服务器互通**；但要让你手机上已有的 Float 数据也自动同步，需要重新构建 Android 端（见文末「手机端同步现状」）。
+> **手机端同步**：Android 端的同步改造已完成，代码在 [Kkiers/Float 的 `cross-device-sync` 分支](https://github.com/Kkiers/Float/tree/cross-device-sync)（原 `master` 未改动）；本地构建的 APK 未上传到 GitHub。手机与电脑需填写同一同步服务器地址和令牌；不同网络下必须使用公网地址或私有隧道，详见下文。
 
 ## 功能
 
@@ -68,7 +68,7 @@ node scripts/cdp.mjs main --shot docs/screens/main.png
 
 1. Windows 客户端里的同步管理器（`desktop/main.js`）：检测本地数据库变化、定时拉取、推送到服务器
 2. 同步服务器（`server/sync-server.mjs`）：保存一份整机快照，带版本号、冲突检测（409）和历史版本
-3. 其他客户端：需要实现同样的 HTTP 协议（目前已有 Windows 端，Android 端尚未改造）
+3. 其他客户端：需要实现同样的 HTTP 协议（目前已有 Windows 端和 Android 端；Android 端在 `Kkiers/Float` 的 `cross-device-sync` 分支）
 
 ### 1. 启动同步服务器
 
@@ -124,27 +124,25 @@ node server\sync-server.mjs
   - 有公网 IP 的服务器/VPS，配 HTTPS（推荐 Caddy/Nginx/自带 TLS）
   - 或 Cloudflare Tunnel（把本地 8787 映射到临时/固定 HTTPS 域名）
   - 或 Tailscale（手机和电脑装同一 tailnet，用私有地址/证书；不开公网端口）
-- 仅让电脑和服务器同步，不需要手机端参与；要让手机上的 Float 一起同步，手机端也需要有同步客户端（见下）。
+- 仅让电脑和服务器同步，不需要手机端参与；要让手机上的 Float 一起同步，请安装已改造的 Android 客户端（见下）。
 
-## 手机端同步现状（重要）
+## Android 客户端同步（已完成）
 
-这个仓库目前包含 Windows 端和同步服务器，**不包含已改造的 Android APK**。原 `Kkiers/Float` Android 客户端没有同步代码，因此：
+Android 端的同步改造在 [Kkiers/Float](https://github.com/Kkiers/Float) 的 [`cross-device-sync` 分支](https://github.com/Kkiers/Float/tree/cross-device-sync)，未改动原 `master`。主要变化：
 
-- 安装这个 Windows 版并部署服务器后，**电脑的数据可以备份到服务器，也可以从服务器恢复**；
-- 但手机上现有 Float 里新产生的数据不会自动上传，电脑上看不到；电脑上的新数据也不会自动出现在手机；
-- 要实现真正的手机 ↔ 电脑互通，需要修改 Android 端源码，加入本项目相同的同步协议（`GET/PUT /api/state`，整库快照、令牌、冲突策略），然后重新打包安装 Android 应用。
+- 设置页新增服务器地址、同步令牌、启用开关、冲突策略、立即同步和冲突选择对话框
+- 使用与 Windows 端相同的协议：7 张表的整库快照、Bearer 令牌、`baseRevision` 冲突检测（409）
+- 本地写入后约 2.5 秒触发推送，运行期间每 20 秒轮询；拉取后灵感墙和经期页自动刷新
+- 拉取覆盖前，手机当前快照备份到应用私有目录的 `sync-backups/`（保留最近 10 份）
+- 同步相关 9 项测试覆盖首次推送/拉取、增量检查、冲突、备份和错误处理；全项目 80 项 `flutter test` 通过，并已与 `server/sync-server.mjs` 做过真实联调
 
-Android 端改造的现实约束：
+需要注意：
 
-- 安装包升级要求新 APK 与原安装签名一致。如果你没有原来的签名密钥，就需要卸载旧版再装新版；**卸载一般会清空应用私有数据（灵感、周期记录等）**，请先自行确认是否能导出/备份
-- 原项目 `android/app/build.gradle` 的 release 使用 `signingConfigs.debug`；如果手机上的版本是别人构建的，你未必能拿到对应的 debug keystore
-- 本机当前环境缺少完整的 Android SDK/命令行工具，也没有原始签名密钥，因此本次没有直接构建和验证 Android APK
-
-可行的后续方案：
-
-1. 你提供原始签名 keystore（及密码）和 Android SDK 环境（或允许安装 SDK 工具），再在 Android 端实现同一套同步并构建可原地升级的 APK；或者
-2. 接受“全新安装”新 Android 版（旧手机数据可能需要人工记录/导出），再开始手机同步；或者
-3. 先用 Windows 端作为主要记录端，手机端改造后续再做
+- Android 端自动同步只在应用进程存活、应用在前台或刚回到前台时进行，未接入 WorkManager 或后台常驻任务。系统冻结或杀死进程后会暂停；通过悬浮窗在后台产生、且主进程随后被杀掉的记录，会在下次打开 Float 时同步。悬浮窗使用独立 Flutter engine，不执行同步逻辑。
+- 同步令牌以明文保存在 Android SharedPreferences；正式使用请走 HTTPS 或可信私有隧道。`AndroidManifest.xml` 目前为局域网 HTTP 测试保留 `usesCleartextTraffic="true"`。
+- 手机端 release 仍使用 `signingConfigs.debug`。原项目没有提供签名密钥；如果手机上的旧版是用别的签名构建的，新 APK 无法覆盖安装。卸载旧版**一般会清空应用私有数据**（灵感、对话、周期记录），请先确认能导出或备份。
+- 本次本机已构建 APK（Flutter 3.50.4 / Gradle 9.5.0 / AGP 9.3.1），但构建环境没有连接 Android 真机或模拟器，**安装和真机界面未做验证**；签名检查和 Node 联调已通过。
+- APK 构建产物没有上传 GitHub；需要在 Windows 上重新打包时，在 `Kkiers/Float` 的 `cross-device-sync` 分支运行 `flutter build apk --release`。
 
 > 同步服务本身不依赖 Android 端：任何能按协议访问 `/api/state` 的客户端都可以接入。
 
