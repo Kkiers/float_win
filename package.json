@@ -6,6 +6,9 @@
   "author": "Kkiers",
   "license": "UNLICENSED",
   "main": "desktop/main.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "start": "electron .",
     "build:web": "node scripts/build-web.mjs",

@@ -31,7 +31,7 @@ dist\Float-win32-x64\Float.exe
 
 ## 从源码构建
 
-环境要求：Windows 10/11 x64、Node.js 20+、npm（可选 Flutter SDK）。
+环境要求：Windows 10/11 x64、Node.js 22.12+（本机使用 24.18 验证）、npm（可选 Flutter SDK）。
 
 ```powershell
 npm install
