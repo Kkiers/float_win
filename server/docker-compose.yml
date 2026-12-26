@@ -1,0 +1,15 @@
+services:
+  float-sync:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      FLOAT_SYNC_TOKEN: ${FLOAT_SYNC_TOKEN:?set FLOAT_SYNC_TOKEN in .env}
+      MAX_BODY_MB: ${MAX_BODY_MB:-64}
+      HISTORY_KEEP: ${HISTORY_KEEP:-5}
+    volumes:
+      - float-sync-data:/data
+
+volumes:
+  float-sync-data:

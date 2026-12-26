@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+
+# Flutter build artifacts
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.idea/
+app/*.iml
+
+# Sync server runtime data / secrets
+server/data/
+server/data-*/
+server/.env
+*.tmp
